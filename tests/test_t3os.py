@@ -339,6 +339,7 @@ class FeedbackTests(CommandTests):
             r"SSID 'Zo\xc3\xab \xf0\x9f\x8e\x89'",
             r'ssid=Sam\xe2\x80\x99s \"Net\"\\1',
             r'SSID: Sam\xe2\x80\x99s "Net"\\1',
+            r'SSID: Sam\xe2\x80\x99s "Net"\x5c1',
             "wpa_state=COMPLETED",
         ))
         code, out, _ = self.draft(log)
@@ -348,6 +349,7 @@ class FeedbackTests(CommandTests):
             "ssid=[redacted]",
             "SSID '[redacted]'",
             "ssid=[redacted]",
+            "SSID: [redacted]",
             "SSID: [redacted]",
             "wpa_state=COMPLETED",
         )))

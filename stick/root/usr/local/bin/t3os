@@ -350,8 +350,13 @@ def guide(args: argparse.Namespace) -> None:
 def wifi_variants(text: str) -> List[str]:
     """Forms of a Wi-Fi name in logs: as written, and escaped as wpa_supplicant or iw prints it."""
     special = {ord('"'): r'\"', ord("\\"): r"\\", 0x1B: r"\e", ord("\n"): r"\n", ord("\r"): r"\r", ord("\t"): r"\t"}
-    wpa = "".join(special.get(b) or (chr(b) if 32 <= b <= 126 else f"\\x{b:02x}") for b in text.encode())
-    return list(dict.fromkeys((text, wpa, wpa.replace(r'\"', '"'))))
+    raw = text.encode()
+    wpa = "".join(special.get(b) or (chr(b) if 32 <= b <= 126 else f"\\x{b:02x}") for b in raw)
+    iw = "".join(
+        chr(b) if (33 <= b <= 126 and b != ord("\\")) or (b == 32 and 0 < i < len(raw) - 1) else f"\\x{b:02x}"
+        for i, b in enumerate(raw)
+    )
+    return list(dict.fromkeys((text, wpa, wpa.replace(r'\"', '"'), iw)))
 
 
 def masker() -> Callable[[str], str]:
