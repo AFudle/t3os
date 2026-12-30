@@ -27,14 +27,25 @@ for p in (json.load(sys.stdin).get("Peer") or {}).values():
         print(p["TailscaleIPs"][0], "tailscale", p.get("HostName", "?"))' >>"$tmp/candidates" || true
 fi
 # Without a route there is no LAN to ask, but the Tailscale peers are still candidates.
+# On Linux, prefer active directly connected subnet routes so a full-tunnel VPN does not hide the LAN.
 if [[ $(uname -s) == Darwin ]]; then
   ifc=$(route -n get default 2>/dev/null | awk '/interface:/ { print $2 }') || true
-  me=$(ipconfig getifaddr "${ifc:-en0}" 2>/dev/null || true)
+  mes=$(ipconfig getifaddr "${ifc:-en0}" 2>/dev/null || true)
 else
-  me=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }') || true
+  mes=$(ip -4 route show scope link 2>/dev/null | awk '
+    $1 ~ /\// && $1 !~ /\/32$/ && $1 !~ /^169\.254\./ && !/(^|[[:space:]])linkdown([[:space:]]|$)/ {
+      for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)
+    }') || true
+  if [[ -z $mes ]]; then
+    mes=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1) }') || true
+  fi
 fi
-if [[ -n ${me:-} ]]; then
-  seq 1 254 | sed "s/^/${me%.*}./" | grep -vxF "$me" | sed 's/$/ lan/' >>"$tmp/candidates"
+if [[ -n ${mes:-} ]]; then
+  printf '%s\n' "$mes" >"$tmp/self"
+  while IFS= read -r prefix; do
+    seq 1 254 | sed "s/^/$prefix./"
+  done < <(sed 's/\.[^.]*$//' "$tmp/self" | sort -u) |
+    grep -vxF -f "$tmp/self" | sed 's/$/ lan/' >>"$tmp/candidates" || true
 fi
 [[ -s $tmp/candidates ]] || { echo "find: this machine has no network" >&2; exit 1; }
 
