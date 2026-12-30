@@ -87,7 +87,8 @@ if [[ $(uname -s) == Darwin ]]; then
   grep -Eq 'Protocol: +USB' <<<"$info" || fail "$disk is not USB"
   before=$(identity)
   diskutil list "$disk"
-  size=$(stat -f %z "$iso")
+  # GNU coreutils can come before macOS's tools in PATH: GNU stat uses -c, BSD stat uses -f.
+  size=$(stat -c %s "$iso" 2>/dev/null || stat -f %z "$iso")
   fits "$(sed -nE 's/^ *Disk Size:.*\(([0-9]+) Bytes\).*/\1/p' <<<"$info")"
   confirm "$(sed -nE 's/^ *(Device \/ Media Name|Disk Size): *([^(]*).*/\2/p' <<<"$info" | tr '\n' ' ')"
   sudo -v
@@ -97,10 +98,11 @@ if [[ $(uname -s) == Darwin ]]; then
   # cmp shows no progress, so a second dd feeds it.
   sudo bash -c 'set -eo pipefail
     export LC_ALL=C # `progress` reads English
-    dd if="$1" of="/dev/r$2" bs=4m status=progress
+    # 4 MiB in bytes: BSD dd wants 4m, GNU dd wants 4M.
+    dd if="$1" of="/dev/r$2" bs=4194304 status=progress
     sync
     echo "t3os: checking"
-    dd if="$1" bs=4m status=progress | cmp -n "$3" - "/dev/$2"' bash "$iso" "$disk" "$size" 2>&1 | progress "$size" || fail "$broken"
+    dd if="$1" bs=4194304 status=progress | cmp -n "$3" - "/dev/$2"' bash "$iso" "$disk" "$size" 2>&1 | progress "$size" || fail "$broken"
   diskutil eject "/dev/$disk" || true # the drive is already written and checked
 else
   (LC_ALL=C; [[ $disk =~ ^[a-z]+$ ]]) && [[ -b /dev/$disk ]] || fail "give a whole disk like sdb"

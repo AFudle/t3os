@@ -182,6 +182,71 @@ PATH=/nonexistent
                 self.assertNotIn("umount", result.stdout)
                 self.assertNotIn("python3", result.stdout)
 
+    def test_macos_flash_works_with_gnu_and_bsd_coreutils(self):
+        script = (STICK / "flash.sh").read_text()
+        bash = shutil.which("bash") or "bash"
+        real_dd = shutil.which("dd")
+        for flavor in ("gnu", "bsd"):
+            with self.subTest(flavor=flavor), tempfile.TemporaryDirectory() as tmp:
+                Path(tmp, ".cache").mkdir()
+                iso = Path(tmp, "image")
+                iso.write_bytes(b"0123456789")
+                drive = Path(tmp, "drive")
+                drive.touch()
+                bin_dir = Path(tmp, "bin")
+                bin_dir.mkdir()
+                if flavor == "gnu":
+                    stat_body = (
+                        '#!/bin/sh\n'
+                        'if [ "$1" = -c ] && [ "$2" = %s ]; then wc -c <"$3" | tr -d " "; exit 0; fi\n'
+                        'echo "stat: cannot read file system information" >&2; exit 1\n'
+                    )
+                    dd_check = 'case "$arg" in bs=*m) echo "dd: invalid number" >&2; exit 1 ;; esac'
+                else:
+                    stat_body = (
+                        '#!/bin/sh\n'
+                        'if [ "$1" = -f ] && [ "$2" = %z ]; then wc -c <"$3" | tr -d " "; exit 0; fi\n'
+                        'echo "stat: illegal option" >&2; exit 1\n'
+                    )
+                    dd_check = 'case "$arg" in bs=*M) echo "dd: illegal bs" >&2; exit 1 ;; esac'
+                (bin_dir / "stat").write_text(stat_body)
+                (bin_dir / "dd").write_text(
+                    "#!/bin/sh\n"
+                    f'for arg in "$@"; do {dd_check}; done\n'
+                    f'exec "{real_dd}" "$@"\n'
+                )
+                (bin_dir / "sync").write_text("#!/bin/sh\nexit 0\n")
+                (bin_dir / "uname").write_text("#!/bin/sh\necho Darwin\n")
+                (bin_dir / "diskutil").write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = info ]; then\n'
+                    '  printf "   %s\\n" "Device / Media Name:  USB" "Protocol:  USB" '
+                    '"Device Location:  External" "Disk Size:  16G (10 Bytes)"\n'
+                    'fi\n'
+                )
+                (bin_dir / "sudo").write_text(
+                    '#!/bin/sh\n'
+                    'if [ "$1" = -v ]; then exit 0; fi\n'
+                    'if [ "$1" = bash ] && [ "$2" = -c ]; then\n'
+                    f"  body=$(printf '%s' \"$3\" | sed 's|/dev/r\\$2|{drive}|g; s|/dev/\\$2|{drive}|g')\n"
+                    '  shift 3\n'
+                    f'  exec "{bash}" -c "$body" "$@"\n'
+                    'fi\n'
+                    'exit 1\n'
+                )
+                for tool in bin_dir.iterdir():
+                    tool.chmod(0o755)
+                env = os.environ.copy()
+                env["PATH"] = f"{bin_dir}:/usr/bin:/bin"
+                env["ISO"] = str(iso)
+                result = subprocess.run(
+                    [bash, "-c", script, "flash", "disk999", "USB 16G"],
+                    cwd=tmp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+                self.assertEqual(drive.read_bytes(), iso.read_bytes())
+                self.assertTrue(Path(tmp, ".cache/flash.status").read_text().startswith("wrote and verified"))
+
 
 class NetworkTests(unittest.TestCase):
     def test_bad_wifi_never_reaches_netplan_at_boot(self):
