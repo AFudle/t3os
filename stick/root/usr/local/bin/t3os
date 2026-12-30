@@ -347,6 +347,13 @@ def guide(args: argparse.Namespace) -> None:
 # ---------------------------------------------------------------- feedback
 
 
+def wifi_variants(text: str) -> List[str]:
+    """Forms of a Wi-Fi name in logs: as written, and escaped as wpa_supplicant or iw prints it."""
+    special = {ord('"'): r'\"', ord("\\"): r"\\", 0x1B: r"\e", ord("\n"): r"\n", ord("\r"): r"\r", ord("\t"): r"\t"}
+    wpa = "".join(special.get(b) or (chr(b) if 32 <= b <= 126 else f"\\x{b:02x}") for b in text.encode())
+    return list(dict.fromkeys((text, wpa, wpa.replace(r'\"', '"'))))
+
+
 def masker() -> Callable[[str], str]:
     """The rules of `t3os-doctor --share`, plus what else is private on this PC."""
     if not DOCTOR.exists():
@@ -359,7 +366,8 @@ def masker() -> Callable[[str], str]:
     loader.exec_module(doctor)
     user = pwd.getpwuid(os.getuid())
     wifi = subprocess.run(["sudo", "-n", "cat", str(WIFI)], capture_output=True, text=True).stdout
-    private = [user.pw_gecos.split(",")[0], *map(json.loads, re.findall(r'"(?:[^"\\]|\\.)+"', wifi))]
+    wifi_values = [json.loads(match) for match in re.findall(r'"(?:[^"\\]|\\.)+"', wifi)]
+    private = list(dict.fromkeys([user.pw_gecos.split(",")[0], *(form for value in wifi_values for form in wifi_variants(value))]))
     return doctor.masker("box", {socket.gethostname(), socket.gethostname().split(".")[0]}, user.pw_name, private)
 
 

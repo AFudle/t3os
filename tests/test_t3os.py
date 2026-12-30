@@ -321,6 +321,37 @@ class FeedbackTests(CommandTests):
             self.assertNotIn(private, both)
         self.assertIn("/etc/t3os/wifi.yaml", both)
 
+    def test_escaped_wifi_names_are_masked(self):
+        (self.tmp / "wifi.yaml").write_text(
+            'access-points:\n'
+            '  "Sam\'s iPhone":\n'
+            '    password: "example password"\n'
+            '  "Sam’s iPhone":\n'
+            '    password: "example password"\n'
+            '  "Zoë 🎉":\n'
+            '    password: "example password"\n'
+            '  "Sam’s \\"Net\\"\\\\1":\n'
+            '    password: "example password"\n'
+        )
+        log = "\n".join((
+            "The PC is on Sam’s iPhone",
+            r"ssid=Sam\xe2\x80\x99s iPhone",
+            r"SSID 'Zo\xc3\xab \xf0\x9f\x8e\x89'",
+            r'ssid=Sam\xe2\x80\x99s \"Net\"\\1',
+            r'SSID: Sam\xe2\x80\x99s "Net"\\1',
+            "wpa_state=COMPLETED",
+        ))
+        code, out, _ = self.draft(log)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(t3os.read_drafts()[0]["report"]["actual"], "\n".join((
+            "The PC is on [redacted]",
+            "ssid=[redacted]",
+            "SSID '[redacted]'",
+            "ssid=[redacted]",
+            "SSID: [redacted]",
+            "wpa_state=COMPLETED",
+        )))
+
     def test_drop_deletes_and_long_text_is_refused(self):
         _, _, [name] = self.draft()
         self.assertEqual(self.run_command("feedback", "drop", name)[0], 0)
