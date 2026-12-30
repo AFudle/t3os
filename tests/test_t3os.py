@@ -631,7 +631,7 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual(
             clean("home-ann.smith.mount home-octocat-.t3-userdata.automount"),
             "home-USER.mount home-USER-.t3-userdata.automount")
-        plain = "var-lib-t3.mount home.mount user-home-page.mount --home-dir /srv"
+        plain = "var-lib-t3.mount home.mount user-home-page.mount srv-projects-my.home-build.mount --home-dir /srv"
         self.assertEqual(clean(plain), plain)
 
     def test_mask_hides_the_mac_address_in_the_name_of_a_network_adapter(self):
