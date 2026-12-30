@@ -4,6 +4,7 @@ Run: python3 -m unittest discover tests"""
 import importlib.util
 import json
 import os
+import queue
 import socket
 import subprocess
 import sys
@@ -217,6 +218,63 @@ class DesktopMcpTests(unittest.TestCase):
                     finish.set()
                 self.assertEqual((a.result(), b.result()), ("ok", "ok"))
                 self.assertEqual(sent, order)
+
+    def test_a_stopped_agent_does_not_type_on(self):
+        text = "Every letter, in order. " * 20
+        for stop in (False, True):
+            with self.subTest(stop=stop):
+                server, typed, begun, read = load_server(), [], threading.Event(), threading.Event()
+                server.SHARED_DISPLAY = ":99"
+
+                def run(*args, timeout=30):
+                    typed.append(args[-1])
+                    begun.set()
+                    self.assertTrue(read.wait(10))
+                    return b""
+
+                def messages():
+                    yield json.dumps({"id": 7, "method": "tools/call", "params": {"name": "type_text", "arguments": {"text": text}}})
+                    self.assertTrue(begun.wait(10))
+                    yield json.dumps({"method": "notifications/cancelled", "params": {"requestId": 7 if stop else 6}})
+                    read.set()
+
+                sent = queue.Queue()
+                with mock.patch.object(server, "run", run), mock.patch.object(server, "send", sent.put), \
+                        mock.patch.object(server.sys, "stdin", messages()):
+                    server.serve()
+                    result = sent.get(timeout=10)["result"]
+                self.assertEqual(result.get("isError", False), stop)
+                self.assertEqual("".join(typed), text[:100] if stop else text)
+                self.assertLessEqual(max(map(len, typed)), 100)  # xdotool ends its part also when this server ends
+
+    def test_a_stopped_agent_does_not_run_the_line_that_it_types(self):
+        server, typed = load_server(), []
+        server.SHARED_DISPLAY, server.calling.id = ":99", 7
+
+        def run(*args, timeout=30):
+            typed.append(args[-1])
+            server.cancelled.add(7)
+            return b""
+
+        with mock.patch.object(server, "run", run), self.assertRaisesRegex(RuntimeError, "Stopped"):
+            server.type_text("one\ntwo\n")
+        self.assertEqual(typed, ["one"])
+
+    def test_a_stopped_text_keeps_its_spare_keys_until_the_app_has_read_them(self):
+        server, steps = load_server(), []
+        server.SHARED_DISPLAY, server.calling.id = None, 7
+
+        def run(*args, timeout=30):
+            steps.append(args[0])
+            if args[0] == "xdotool":
+                server.cancelled.add(7)
+            return b"keycode   8 =\n"
+
+        with mock.patch.object(server, "run", run), \
+                mock.patch.object(server.time, "sleep", steps.append), \
+                self.assertRaisesRegex(RuntimeError, "Stopped"):
+            server.type_text("\u00e9" * 101)
+        self.assertEqual(steps[-3:], ["xdotool", server.KEYS_WAIT, "xmodmap"])
 
     def test_a_line_break_types_a_return_key(self):
         server = load_server()

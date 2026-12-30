@@ -55,6 +55,8 @@ lock = threading.Lock()  # tools can run in parallel; they share one space
 input_lock = threading.Lock()  # a click during typing can send half the text to another field
 notices: list[str] = []  # told to the agent once, in the next tool result
 session = {"key": os.environ.get("CLAUDE_CODE_SESSION_ID", "")}  # Codex: set from each call
+calling = threading.local()  # .id: the tool call that this thread runs
+cancelled: set = set()  # ids of tool calls that the person stopped, for example with Escape
 
 
 class Image:
@@ -397,8 +399,15 @@ def drag(x1: int, y1: int, x2: int, y2: int) -> str:
 
 
 def type_keys(text: str) -> None:
-    # It types about 140 characters per second. Leave room for a busy box.
-    run("xdotool", "type", "--delay", "12", "--", text, timeout=30 + len(text) / 30)
+    # In parts, because xdotool types all that it got, also after the person stopped the agent.
+    # Each Return key is a part of its own, so a stop in the middle of a line does not run it.
+    while text:
+        if getattr(calling, "id", None) in cancelled:
+            raise RuntimeError("Stopped. Only a part of the text was typed.")
+        # It types about 140 characters per second. Leave room for a busy box.
+        end = 1 if text[0] == "\r" else len(text[:100].split("\r")[0])
+        run("xdotool", "type", "--delay", "12", "--", text[:end], timeout=33)
+        text = text[end:]
 
 
 def set_keys(codes: list[str], names: list[str]) -> None:
@@ -428,8 +437,10 @@ def type_with_spare_keys(text: str) -> None:
             used = max(used, min(len(extra), len(spare)))
             set_keys(spare, [f"U{ord(c):04X} NoSymbol NoSymbol NoSymbol {TYPING_MARK}" for c in extra[:len(spare)]])
             time.sleep(KEYS_WAIT)
-            type_keys(text[:end])
-            time.sleep(KEYS_WAIT)
+            try:
+                type_keys(text[:end])
+            finally:
+                time.sleep(KEYS_WAIT)  # also after a stop, because the app still reads the last keys
             text = text[end:]
     finally:
         set_keys(spare, [""] * used)  # Openbox is busy for a while after each key, also an unused one
@@ -539,6 +550,7 @@ def content(result) -> list[dict]:
 def call(rid, params: dict) -> None:
     """Runs one tool call and sends its result. Tool errors go back to the
     agent as an error result, not a protocol error."""
+    calling.id = rid
     key = (params.get("_meta") or {}).get("threadId")
     if key and not session["key"]:
         session["key"] = re.sub(r"[^A-Za-z0-9-]", "", str(key))[:64]
@@ -559,6 +571,8 @@ def serve() -> None:
         except ValueError:
             continue
         rid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        if method == "notifications/cancelled":
+            cancelled.add(params.get("requestId"))
         if rid is None or method is None:
             continue  # a notification, or a reply to us
         if method == "tools/call":
