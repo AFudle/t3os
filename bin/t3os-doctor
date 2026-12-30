@@ -1434,6 +1434,8 @@ def masker(box: str, names, user: str, private=()) -> Callable[[str], str]:
     rules.append((rf"(~/(?:{'|'.join(CODE_ROOTS)}|\.t3/worktrees))/[^\s'\",;:)]+", r"\1/[redacted]"))
     # Claude Code names a folder after the whole path of a project: /tmp/claude-1000/-home-ann-Code-shop
     rules.append((r"(?<![\w-])(-(?:home|Users)-)[\w-]+", r"\1[redacted]"))
+    # systemd names a mount unit after its path: home-ann-.t3-userdata.mount
+    rules.append((r"(?<![\w-])(home-)[\w.:\\]+((?:-[\w.:\\-]+)?\.(?:auto)?mount)\b", r"\1USER\2"))
     # With the domain behind it: a log can have the full name when the PC knows only the short one.
     rules += [(rf"(?i)(?<![\w-]){re.escape(name)}(?:\.[\w-]+)*(?![\w-])", box)
               for name in sorted(set(names) - {"", "local", "localhost", "t3os"}, key=len, reverse=True)]

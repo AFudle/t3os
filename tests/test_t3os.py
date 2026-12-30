@@ -618,6 +618,22 @@ class DoctorTests(unittest.TestCase):
         plain = "tool --home-dir /srv -home, the user-home-page"
         self.assertEqual(clean(plain), plain)
 
+    def test_mask_hides_the_login_name_in_systemd_mount_units(self):
+        clean = doctor.masker("box", {"attic"}, "octocat")
+        self.assertEqual(
+            clean("Dependency failed for home-octocat-.t3-userdata.mount - /home/octocat/.t3/userdata.\n"
+                  "home-octocat-.t3-userdata.mount: Job home-octocat-.t3-userdata.mount/start failed with result 'dependency'."),
+            "Dependency failed for home-USER-.t3-userdata.mount - ~/.t3/userdata.\n"
+            "home-USER-.t3-userdata.mount: Job home-USER-.t3-userdata.mount/start failed with result 'dependency'.")
+        self.assertEqual(
+            clean("home-octocat-.t3-runtime.mount and /run/systemd/generator/home-ann\\x2dsmith-.t3-userdata.mount"),
+            "home-USER-.t3-runtime.mount and /run/systemd/generator/home-USER-.t3-userdata.mount")
+        self.assertEqual(
+            clean("home-ann.smith.mount home-octocat-.t3-userdata.automount"),
+            "home-USER.mount home-USER-.t3-userdata.automount")
+        plain = "var-lib-t3.mount home.mount user-home-page.mount --home-dir /srv"
+        self.assertEqual(clean(plain), plain)
+
     def test_mask_hides_the_mac_address_in_the_name_of_a_network_adapter(self):
         clean = doctor.masker("box", {"attic"}, "octocat")
         self.assertEqual(clean("r8152 2-1:1.0 enx00005e005301: renamed from eth0\n    altname wlx00005e005302"),
